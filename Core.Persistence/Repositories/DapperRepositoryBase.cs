@@ -21,7 +21,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
 
     #region Async Methods
 
-    public async Task<TEntity> AddAsync(TEntity entity)
+    public async Task<TEntity> AddAsync(TEntity entity, CancellationToken cancellationToken = default)
     {
         entity.CreatedDate = DateTime.UtcNow;
 
@@ -31,13 +31,14 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         var values = string.Join(", ", properties.Where(p => p != "Id").Select(p => $"@{p}"));
 
         var sql = $"INSERT INTO {TableName} ({columns}) VALUES ({values}); SELECT CAST(SCOPE_IDENTITY() as int)";
-        var id = await connection.ExecuteScalarAsync<int>(sql, entity);
-        
+        var command = new CommandDefinition(sql, entity, cancellationToken: cancellationToken);
+        var id = await connection.ExecuteScalarAsync<int>(command);
+
         entity.Id = (TEntityId)(object)id;
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> AddRangeAsync(ICollection<TEntity> entities)
+    public async Task<ICollection<TEntity>> AddRangeAsync(ICollection<TEntity> entities, CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
         connection.Open();
@@ -53,7 +54,8 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
                 var values = string.Join(", ", properties.Where(p => p != "Id").Select(p => $"@{p}"));
 
                 var sql = $"INSERT INTO {TableName} ({columns}) VALUES ({values}); SELECT CAST(SCOPE_IDENTITY() as int)";
-                var id = await connection.ExecuteScalarAsync<int>(sql, entity, transaction);
+                var command = new CommandDefinition(sql, entity, transaction, cancellationToken: cancellationToken);
+                var id = await connection.ExecuteScalarAsync<int>(command);
                 entity.Id = (TEntityId)(object)id;
             }
 
@@ -67,7 +69,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         }
     }
 
-    public async Task<TEntity> UpdateAsync(TEntity entity)
+    public async Task<TEntity> UpdateAsync(TEntity entity, CancellationToken cancellationToken = default)
     {
         entity.UpdatedDate = DateTime.UtcNow;
 
@@ -76,11 +78,12 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         var setClause = string.Join(", ", properties.Select(p => $"{p} = @{p}"));
 
         var sql = $"UPDATE {TableName} SET {setClause} WHERE Id = @Id";
-        await connection.ExecuteAsync(sql, entity);
+        var command = new CommandDefinition(sql, entity, cancellationToken: cancellationToken);
+        await connection.ExecuteAsync(command);
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> UpdateRangeAsync(ICollection<TEntity> entities)
+    public async Task<ICollection<TEntity>> UpdateRangeAsync(ICollection<TEntity> entities, CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
         connection.Open();
@@ -95,7 +98,8 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
                 var setClause = string.Join(", ", properties.Select(p => $"{p} = @{p}"));
 
                 var sql = $"UPDATE {TableName} SET {setClause} WHERE Id = @Id";
-                await connection.ExecuteAsync(sql, entity, transaction);
+                var command = new CommandDefinition(sql, entity, transaction, cancellationToken: cancellationToken);
+                await connection.ExecuteAsync(command);
             }
 
             transaction.Commit();
@@ -108,24 +112,25 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         }
     }
 
-    public async Task<TEntity> DeleteAsync(TEntity entity, bool permanent = false)
+    public async Task<TEntity> DeleteAsync(TEntity entity, bool permanent = false, CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         if (permanent)
         {
             var sql = $"DELETE FROM {TableName} WHERE Id = @Id";
-            await connection.ExecuteAsync(sql, new { entity.Id });
+            var command = new CommandDefinition(sql, new { entity.Id }, cancellationToken: cancellationToken);
+            await connection.ExecuteAsync(command);
         }
         else
         {
-            await SetEntityAsSoftDeletedAsync(entity, connection);
+            await SetEntityAsSoftDeletedAsync(entity, connection, cancellationToken: cancellationToken);
         }
 
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> DeleteRangeAsync(ICollection<TEntity> entities, bool permanent = false)
+    public async Task<ICollection<TEntity>> DeleteRangeAsync(ICollection<TEntity> entities, bool permanent = false, CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
         connection.Open();
@@ -138,11 +143,12 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
                 if (permanent)
                 {
                     var sql = $"DELETE FROM {TableName} WHERE Id = @Id";
-                    await connection.ExecuteAsync(sql, new { entity.Id }, transaction);
+                    var command = new CommandDefinition(sql, new { entity.Id }, transaction, cancellationToken: cancellationToken);
+                    await connection.ExecuteAsync(command);
                 }
                 else
                 {
-                    await SetEntityAsSoftDeletedAsync(entity, connection, transaction);
+                    await SetEntityAsSoftDeletedAsync(entity, connection, transaction, cancellationToken);
                 }
             }
 
@@ -164,7 +170,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var sql = $"SELECT * FROM {TableName} WHERE {whereClause}";
 
@@ -182,7 +188,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var orderByClause = BuildOrderByClause(orderBy);
 
@@ -203,6 +209,34 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         };
     }
 
+    public async Task<IQueryable<TEntity>> GetListAsync(Expression<Func<TEntity,
+        bool>>? predicate = null,
+        Func<IQueryable<TEntity>, IOrderedQueryable<TEntity>>? orderBy = null,
+        Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null,
+        bool withDeleted = false,
+        bool enableTracking = true,
+        CancellationToken cancellationToken = default)
+    {
+        using var connection = ConnectionFactory.CreateConnection();
+
+        var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
+        var orderByClause = BuildOrderByClause(orderBy);
+
+        var sql = $"SELECT * FROM {TableName} WHERE {whereClause} {orderByClause}";
+
+        var items = await connection.QueryAsync<TEntity>(sql, parameters);
+
+        IQueryable<TEntity> query = items.AsQueryable();
+
+        if (predicate != null)
+            query = query.Where(predicate);
+
+        if (orderBy != null)
+            query = orderBy(query);
+
+        return query;
+    }
+
     public async Task<Paginate<TEntity>> GetListByDynamicAsync(
         DynamicQuery dynamic,
         Expression<Func<TEntity, bool>>? predicate = null,
@@ -214,10 +248,10 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var dynamicWhere = BuildDynamicWhereClause(dynamic, out var dynamicParams);
         var parameters = new DynamicParameters();
-        
+
         string predicateWhere;
         if (predicate != null)
         {
@@ -228,7 +262,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         {
             predicateWhere = withDeleted ? "1=1" : "DeletedDate IS NULL";
         }
-        
+
         if (dynamicParams != null)
             parameters.AddDynamicParams(dynamicParams);
 
@@ -259,10 +293,10 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         CancellationToken cancellationToken = default)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var sql = $"SELECT CASE WHEN EXISTS (SELECT 1 FROM {TableName} WHERE {whereClause}) THEN 1 ELSE 0 END";
-        
+
         return await connection.ExecuteScalarAsync<bool>(sql, parameters);
     }
 
@@ -296,7 +330,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         bool enableTracking = true)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var sql = $"SELECT * FROM {TableName} WHERE {whereClause}";
 
@@ -313,7 +347,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         bool enableTracking = true)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var orderByClause = BuildOrderByClause(orderBy);
 
@@ -334,6 +368,28 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         };
     }
 
+    public IQueryable<TEntity> GetList(Expression<Func<TEntity, bool>>? predicate = null, Func<IQueryable<TEntity>, IOrderedQueryable<TEntity>>? orderBy = null, Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null, bool withDeleted = false, bool enableTracking = true, CancellationToken cancellationToken = default)
+    {
+        using var connection = ConnectionFactory.CreateConnection();
+
+        var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
+        var orderByClause = BuildOrderByClause(orderBy);
+
+        var sql = $"SELECT * FROM {TableName} WHERE {whereClause} {orderByClause}";
+
+        var items = connection.Query<TEntity>(sql, parameters);
+
+        IQueryable<TEntity> query = items.AsQueryable();
+
+        if (predicate != null)
+            query = query.Where(predicate);
+
+        if (orderBy != null)
+            query = orderBy(query);
+
+        return query;
+    }
+
     public Paginate<TEntity> GetListByDynamic(
         DynamicQuery dynamic,
         Expression<Func<TEntity, bool>>? predicate = null,
@@ -344,10 +400,10 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         bool enableTracking = true)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var dynamicWhere = BuildDynamicWhereClause(dynamic, out var dynamicParams);
         var parameters = new DynamicParameters();
-        
+
         string predicateWhere;
         if (predicate != null)
         {
@@ -358,7 +414,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         {
             predicateWhere = withDeleted ? "1=1" : "DeletedDate IS NULL";
         }
-        
+
         if (dynamicParams != null)
             parameters.AddDynamicParams(dynamicParams);
 
@@ -388,10 +444,10 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         bool enableTracking = true)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         var whereClause = BuildWhereClause(predicate, withDeleted, out var parameters);
         var sql = $"SELECT CASE WHEN EXISTS (SELECT 1 FROM {TableName} WHERE {whereClause}) THEN 1 ELSE 0 END";
-        
+
         return connection.ExecuteScalar<bool>(sql, parameters);
     }
 
@@ -416,7 +472,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
 
         var sql = $"INSERT INTO {TableName} ({columns}) VALUES ({values}); SELECT CAST(SCOPE_IDENTITY() as int)";
         var id = connection.ExecuteScalar<int>(sql, entity);
-        
+
         entity.Id = (TEntityId)(object)id;
         return entity;
     }
@@ -495,7 +551,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
     public TEntity Delete(TEntity entity, bool permanent = false)
     {
         using var connection = ConnectionFactory.CreateConnection();
-        
+
         if (permanent)
         {
             var sql = $"DELETE FROM {TableName} WHERE Id = @Id";
@@ -587,7 +643,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
     protected virtual string BuildDynamicWhereClause(DynamicQuery dynamic, out DynamicParameters? parameters)
     {
         parameters = new DynamicParameters();
-        
+
         if (dynamic.Filter == null || dynamic.Filter.Filters == null || !dynamic.Filter.Filters.Any())
             return "1=1";
 
@@ -640,7 +696,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         if (dynamic.Sort == null || !dynamic.Sort.Any())
             return "ORDER BY Id";
 
-        var orderByClauses = dynamic.Sort.Select(sort => 
+        var orderByClauses = dynamic.Sort.Select(sort =>
             $"{sort.Field} {(sort.Dir?.ToUpper() == "DESC" ? "DESC" : "ASC")}"
         );
 
@@ -706,7 +762,7 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         throw new NotSupportedException($"Method {method.Method.Name} is not supported");
     }
 
-    protected virtual async Task SetEntityAsSoftDeletedAsync(TEntity entity, IDbConnection connection, IDbTransaction? transaction = null)
+    protected virtual async Task SetEntityAsSoftDeletedAsync(TEntity entity, IDbConnection connection, IDbTransaction? transaction = null, CancellationToken cancellationToken = default)
     {
         if (entity.DeletedDate.HasValue)
             return;
@@ -714,7 +770,8 @@ public abstract class DapperRepositoryBase<TEntity, TEntityId>(IDbConnectionFact
         entity.DeletedDate = DateTime.UtcNow;
 
         var sql = $"UPDATE {TableName} SET DeletedDate = @DeletedDate WHERE Id = @Id";
-        await connection.ExecuteAsync(sql, new { entity.DeletedDate, entity.Id }, transaction);
+        var command = new CommandDefinition(sql, new { entity.DeletedDate, entity.Id }, transaction, cancellationToken: cancellationToken);
+        await connection.ExecuteAsync(command);
 
         await CascadeSoftDeleteAsync(entity, connection, transaction);
     }

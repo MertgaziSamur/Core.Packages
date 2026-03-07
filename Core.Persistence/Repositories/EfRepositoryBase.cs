@@ -17,23 +17,23 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
     protected readonly TContext Context = context;
 
     #region Async Methods
-    public async Task<TEntity> AddAsync(TEntity entity)
+    public async Task<TEntity> AddAsync(TEntity entity, CancellationToken cancellationToken = default)
     {
         entity.CreatedDate = DateTime.UtcNow;
-        await Context.AddAsync(entity);
-        await Context.SaveChangesAsync();
+        await Context.AddAsync(entity, cancellationToken);
+        await Context.SaveChangesAsync(cancellationToken);
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> AddRangeAsync(ICollection<TEntity> entities)
+    public async Task<ICollection<TEntity>> AddRangeAsync(ICollection<TEntity> entities, CancellationToken cancellationToken = default)
     {
         foreach (TEntity entity in entities)
         {
             entity.CreatedDate = DateTime.UtcNow;
         }
 
-        await Context.AddRangeAsync(entities);
-        await Context.SaveChangesAsync();
+        await Context.AddRangeAsync(entities, cancellationToken);
+        await Context.SaveChangesAsync(cancellationToken);
         return entities;
     }
 
@@ -49,17 +49,17 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
         return await queryable.AnyAsync(cancellationToken);
     }
 
-    public async Task<TEntity> DeleteAsync(TEntity entity, bool permanent = false)
+    public async Task<TEntity> DeleteAsync(TEntity entity, bool permanent = false, CancellationToken cancellationToken = default)
     {
         await SetEntityAsDeletedAsync(entity, permanent);
-        await Context.SaveChangesAsync();
+        await Context.SaveChangesAsync(cancellationToken);
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> DeleteRangeAsync(ICollection<TEntity> entities, bool permanent = false)
+    public async Task<ICollection<TEntity>> DeleteRangeAsync(ICollection<TEntity> entities, bool permanent = false, CancellationToken cancellationToken = default)
     {
         await SetEntityAsDeletedAsync(entities, permanent);
-        await Context.SaveChangesAsync();
+        await Context.SaveChangesAsync(cancellationToken);
         return entities;
     }
 
@@ -89,6 +89,23 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
         if (orderBy != null)
             return await orderBy(queryable).ToPaginateAsync(index, size, cancellationToken);
         return await queryable.ToPaginateAsync(index, size, cancellationToken);
+    }
+
+    public async Task<IQueryable<TEntity>> GetListAsync(Expression<Func<TEntity, bool>>? predicate = null, Func<IQueryable<TEntity>, IOrderedQueryable<TEntity>>? orderBy = null, Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null, bool withDeleted = false, bool enableTracking = true, CancellationToken cancellationToken = default)
+    {
+        IQueryable<TEntity> queryable = Query();
+        if (!enableTracking)
+            queryable = queryable.AsNoTracking();
+        if (include != null)
+            queryable = include(queryable);
+        if (withDeleted)
+            queryable = queryable.IgnoreQueryFilters();
+        if (predicate != null)
+            queryable = queryable.Where(predicate);
+        if (orderBy != null)
+            orderBy(queryable);
+
+        return queryable.AsQueryable();
     }
 
     public async Task<Paginate<TEntity>> GetListByDynamicAsync(DynamicQuery dynamic, Expression<Func<TEntity, bool>>? predicate = null, Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null, int index = 0, int size = 10, bool withDeleted = false, bool enableTracking = true, CancellationToken cancellationToken = default)
@@ -123,22 +140,22 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
 
     public IQueryable<TEntity> Query() => Context.Set<TEntity>();
 
-    public async Task<TEntity> UpdateAsync(TEntity entity)
+    public async Task<TEntity> UpdateAsync(TEntity entity, CancellationToken cancellationToken = default)
     {
         entity.UpdatedDate = DateTime.UtcNow;
         Context.Update(entity);
-        await Context.SaveChangesAsync();
+        await Context.SaveChangesAsync(cancellationToken);
         return entity;
     }
 
-    public async Task<ICollection<TEntity>> UpdateRangeAsync(ICollection<TEntity> entities)
+    public async Task<ICollection<TEntity>> UpdateRangeAsync(ICollection<TEntity> entities, CancellationToken cancellationToken = default)
     {
         foreach (TEntity entity in entities)
         {
             entity.UpdatedDate = DateTime.UtcNow;
         }
         Context.UpdateRange(entities);
-        await Context.SaveChangesAsync();
+        await Context.SaveChangesAsync(cancellationToken);
         return entities;
     }
 
@@ -177,6 +194,28 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
         if (orderBy != null)
             return orderBy(queryable).ToPaginate(index, size);
         return queryable.ToPaginate(index, size);
+    }
+
+    public IQueryable<TEntity> GetList(
+        Expression<Func<TEntity, bool>>? predicate = null, 
+        Func<IQueryable<TEntity>, IOrderedQueryable<TEntity>>? orderBy = null, 
+        Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null, 
+        bool withDeleted = false, bool enableTracking = true, 
+        CancellationToken cancellationToken = default)
+    {
+        IQueryable<TEntity> queryable = Query();
+        if (!enableTracking)
+            queryable = queryable.AsNoTracking();
+        if (include != null)
+            queryable = include(queryable);
+        if (withDeleted)
+            queryable = queryable.IgnoreQueryFilters();
+        if (predicate != null)
+            queryable = queryable.Where(predicate);
+        if (orderBy != null)
+            orderBy(queryable);
+
+        return queryable.AsQueryable();
     }
 
     public Paginate<TEntity> GetListByDynamic(DynamicQuery dynamic, Expression<Func<TEntity, bool>>? predicate = null, Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null, int index = 0, int size = 10, bool withDeleted = false, bool enableTracking = true)
@@ -452,6 +491,5 @@ public class EfRepositoryBase<TEntity, TEntityId, TContext>(TContext context)
             Context.Remove(entity);
         }
     }
-
     #endregion
 }

@@ -5,7 +5,7 @@ using System.Linq.Expressions;
 
 namespace Core.Persistence.Repositories;
 
-public interface IRepository<TEntity, TEntityId>:IQuery<TEntity>
+public interface IRepository<TEntity, TEntityId> : IQuery<TEntity>
     where TEntity : Entity<TEntityId>
 {
     TEntity? Get(
@@ -23,6 +23,15 @@ public interface IRepository<TEntity, TEntityId>:IQuery<TEntity>
         int size = 10,
         bool withDeleted = false,
         bool enableTracking = true
+    );
+
+    IQueryable<TEntity> GetList(
+        Expression<Func<TEntity, bool>>? predicate = null,
+        Func<IQueryable<TEntity>, IOrderedQueryable<TEntity>>? orderBy = null,
+        Func<IQueryable<TEntity>, IIncludableQueryable<TEntity, object>>? include = null,
+        bool withDeleted = false,
+        bool enableTracking = true,
+        CancellationToken cancellationToken = default
     );
 
     Paginate<TEntity> GetListByDynamic(
